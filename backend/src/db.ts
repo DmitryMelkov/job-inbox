@@ -1,6 +1,8 @@
 import type { Vacancy as PrismaVacancy } from '@prisma/client';
 import { prisma } from './prisma.js';
 import {
+  ACTIVE_VACANCY_STATUSES,
+  INACTIVE_VACANCY_STATUSES,
   hhFamilyTwin,
   type NormalizedVacancy,
   type VacancyRow,
@@ -92,7 +94,9 @@ export async function listVacancies(filters: ListFilters = {}): Promise<VacancyR
 
   const rows = await prisma.vacancy.findMany({
     where: {
-      ...(filters.status ? { status: filters.status } : { status: { not: 'hidden' } }),
+      ...(filters.status
+        ? { status: filters.status }
+        : { status: { notIn: [...INACTIVE_VACANCY_STATUSES] } }),
       ...(filters.source ? { source: filters.source } : {}),
       ...(q
         ? {
@@ -124,50 +128,43 @@ export async function updateVacancy(id: number, patch: VacancyPatch): Promise<Va
   return toRow(row);
 }
 
-/**
- * Обновляет статус и зеркало hh↔zarplata с тем же externalId.
- * Карточки не склеиваем — только статус отклика.
- */
-export async function updateVacancyWithHhFamilyMirror(
-  id: number,
-  patch: VacancyPatch,
-): Promise<VacancyRow | null> {
-  const row = await updateVacancy(id, patch);
-  if (!row || patch.status === undefined) return row;
+/** Сохраняет результат проверки и синхронизирует активное зеркало hh↔zarplata. */
+export async function saveApplicationStatus(
+  vacancy: Pick<VacancyRow, 'id' | 'source' | 'external_id'>,
+  status: Exclude<VacancyStatus, 'hidden'>,
+): Promise<boolean> {
+  const eligible = status === 'new' ? ['applied'] : [...ACTIVE_VACANCY_STATUSES];
+  const data = { status, opened: true };
+  const twinSource = hhFamilyTwin(vacancy.source);
 
-  const twinSource = hhFamilyTwin(row.source);
-  if (!twinSource) return row;
+  return prisma.$transaction(async (tx) => {
+    const result = await tx.vacancy.updateMany({
+      where: { id: vacancy.id, status: { in: eligible } },
+      data,
+    });
+    if (!result.count) return false;
 
-  const twin = await prisma.vacancy.findUnique({
-    where: {
-      source_externalId: { source: twinSource, externalId: row.external_id },
-    },
-    select: { id: true },
+    if (twinSource) {
+      await tx.vacancy.updateMany({
+        where: { source: twinSource, externalId: vacancy.external_id, status: { in: eligible } },
+        data,
+      });
+    }
+    return true;
   });
-  if (!twin) return row;
-
-  await updateVacancy(twin.id, {
-    status: patch.status,
-    ...(patch.opened !== undefined ? { opened: patch.opened } : {}),
-  });
-
-  return row;
 }
 
-/** Удаляет нерелевантные; hidden не трогаем. */
+/** Удаляет нерелевантные активные вакансии, сохраняя историю. */
 export async function pruneIrrelevantVacancies(
   keep: (row: VacancyRow) => boolean,
 ): Promise<number> {
-  const rows = await prisma.vacancy.findMany({
-    where: { status: { not: 'hidden' } },
-  });
-
+  const status = { notIn: [...INACTIVE_VACANCY_STATUSES] };
+  const rows = await prisma.vacancy.findMany({ where: { status } });
   const toDelete = rows.map(toRow).filter((row) => !keep(row));
-  if (toDelete.length === 0) return 0;
+  if (!toDelete.length) return 0;
 
-  await prisma.vacancy.deleteMany({
-    where: { id: { in: toDelete.map((r) => r.id) } },
+  const deleted = await prisma.vacancy.deleteMany({
+    where: { id: { in: toDelete.map((row) => row.id) }, status },
   });
-
-  return toDelete.length;
+  return deleted.count;
 }

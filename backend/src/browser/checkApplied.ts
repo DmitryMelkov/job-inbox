@@ -1,8 +1,8 @@
-import type { Page } from 'playwright';
+import type { Locator, Page } from 'playwright';
 import type { ApplicationSource } from '../types.js';
 import { sleep } from './session.js';
 
-export type ApplyCheckResult = 'applied' | 'not_applied' | 'unknown';
+export type ApplyCheckResult = 'applied' | 'rejected' | 'archived' | 'not_applied' | 'unknown';
 
 async function isVisible(page: Page, locator: string): Promise<boolean> {
   return page
@@ -20,31 +20,27 @@ async function waitMarkers(page: Page, selector: string, timeoutMs: number): Pro
 }
 
 async function detectHh(page: Page): Promise<ApplyCheckResult> {
-  await waitMarkers(
-    page,
-    '[data-qa="vacancy-response-link-top"], [data-qa="vacancy-response-link-bottom"], text=Вы откликнулись, text=Откликнуться, text=Отклик другим резюме, text=Вам отказали, text=Вас пригласили',
-    3500,
+  // Баннеры статуса — отдельным матчем; «Отклик другим резюме» есть и при отказе.
+  const archived = page.getByText(/(?:Вакансия\s+)?в архиве(?:[.!]|\s+с\s+.+)?/i);
+  const rejected = page.getByText(/Вам отказали/i);
+  const appliedBanner = page.getByText(/Вы откликнулись|Отклик отправлен|Вас пригласили/i);
+  const otherResume = page.getByText('Отклик другим резюме', { exact: true });
+  const applyButton = page.locator(
+    '[data-qa="vacancy-response-link-top"], [data-qa="vacancy-response-link-bottom"], button:text-is("Откликнуться"), a:text-is("Откликнуться")',
   );
 
-  if (
-    (await isVisible(page, 'text="Вы откликнулись"')) ||
-    (await isVisible(page, 'text="Отклик другим резюме"')) ||
-    (await isVisible(page, 'text="Отклик отправлен"')) ||
-    (await isVisible(page, 'text="Вам отказали"')) ||
-    (await isVisible(page, 'text="Вас пригласили"'))
-  ) {
+  const visible = (marker: Locator) => marker.filter({ visible: true }).first();
+  await visible(archived.or(rejected).or(appliedBanner).or(otherResume).or(applyButton))
+    .waitFor({ state: 'visible', timeout: 5000 })
+    .catch(() => undefined);
+
+  // A closed vacancy can still display an older response or rejection.
+  if (await visible(archived).isVisible()) return 'archived';
+  if (await visible(rejected).isVisible()) return 'rejected';
+  if ((await visible(appliedBanner).isVisible()) || (await visible(otherResume).isVisible())) {
     return 'applied';
   }
-
-  if (
-    (await isVisible(page, '[data-qa="vacancy-response-link-top"]')) ||
-    (await isVisible(page, '[data-qa="vacancy-response-link-bottom"]')) ||
-    (await isVisible(page, 'button:text-is("Откликнуться")')) ||
-    (await isVisible(page, 'a:text-is("Откликнуться")'))
-  ) {
-    return 'not_applied';
-  }
-
+  if (await visible(applyButton).isVisible()) return 'not_applied';
   return 'unknown';
 }
 

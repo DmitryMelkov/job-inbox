@@ -11,7 +11,12 @@ export const SOURCE_LABELS: Record<VacancySource, string> = {
   zarplata: 'Зарплата.ру',
 };
 
-export type VacancyStatus = 'new' | 'applied' | 'hidden';
+export type VacancyStatus = 'new' | 'applied' | 'hidden' | 'rejected' | 'archived';
+export const INACTIVE_VACANCY_STATUSES: readonly VacancyStatus[] = [
+  'hidden',
+  'rejected',
+  'archived',
+];
 
 export interface Vacancy {
   id: number;
@@ -82,8 +87,11 @@ async function sleep(ms: number): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export async function fetchVacancies(params: ListParams = {}): Promise<Vacancy[]> {
-  const res = await fetch(`${API_URL}/api/vacancies${toQuery(params)}`);
+export async function fetchVacancies(
+  params: ListParams = {},
+  signal?: AbortSignal,
+): Promise<Vacancy[]> {
+  const res = await fetch(`${API_URL}/api/vacancies${toQuery(params)}`, { signal });
   if (!res.ok) throw new Error(`Не удалось загрузить вакансии (${res.status})`);
   return res.json();
 }
@@ -91,12 +99,13 @@ export async function fetchVacancies(params: ListParams = {}): Promise<Vacancy[]
 /** Отрезанные title-фильтром на последнем скане (память API). */
 export async function fetchDroppedVacancies(
   params: Omit<ListParams, 'status'> = {},
+  signal?: AbortSignal,
 ): Promise<{ items: Vacancy[]; updatedAt: string | null }> {
   const sp = new URLSearchParams();
   if (params.source) sp.set('source', params.source);
   if (params.q) sp.set('q', params.q);
   const qs = sp.toString();
-  const res = await fetch(`${API_URL}/api/vacancies/dropped${qs ? `?${qs}` : ''}`);
+  const res = await fetch(`${API_URL}/api/vacancies/dropped${qs ? `?${qs}` : ''}`, { signal });
   if (!res.ok) throw new Error(`Не удалось загрузить отрезанные (${res.status})`);
   return res.json();
 }
@@ -209,6 +218,8 @@ export type AuthStatus = Record<ApplicationSource, boolean>;
 export interface CheckApplicationsResult {
   checked: number;
   applied: number;
+  rejected?: number;
+  archived?: number;
   skipped: number;
   errors: string[];
 }

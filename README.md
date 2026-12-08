@@ -9,7 +9,7 @@
 
 ```text
 job-inbox/
-  frontend/   # Vite + React + MUI + TanStack Query
+  frontend/   # Vue + Vite + Pinia + Vuetify + TanStack Vue Query
   backend/    # Express + адаптеры + Playwright
   docs/
   docker-compose.yml  # опциональный Postgres (этап C)
@@ -44,8 +44,8 @@ npm run dev
 
 1. Установи Chromium: `npm run playwright:install -w @job-inbox/backend`
 2. В UI нажми чип источника — откроется Chrome, залогинься вручную. Сессия сохранится в `backend/.auth/{source}`.
-3. Нажми **Проверить отклики** — проверка идёт в фоне с прогрессом; при признаке отклика ставится статус `applied`.
-4. hh и Зарплата.ру — один контур HeadHunter: статус `applied` синхронизируется у зеркал с тем же id.
+3. Нажми **Проверить отклики**. Проверка идёт в фоне и начинает с вакансий, по которым уже был отклик. Следующие запуски продвигаются по списку.
+4. На hh.ru и Зарплате.ру вакансии с сообщением «Вам отказали» переходят в фильтр **Отказы**, а снятые с публикации переходят в **Архив**. Если видны оба признака, карточка попадает в архив. Результат синхронизируется между активными зеркалами с тем же id.
 
 Автоотклик не делается — только чтение страницы.
 
@@ -53,7 +53,7 @@ npm run dev
 
 | Часть | Технологии |
 |---|---|
-| Frontend | React, Vite, MUI, TanStack Query |
+| Frontend | Vue 3, TypeScript, Vite, Pinia, Vuetify 4, TanStack Vue Query |
 | Backend | Express, TypeScript, Prisma, Playwright |
 | DB | Postgres 16 (Docker Compose) |
 
@@ -64,7 +64,7 @@ npm run dev
 | Habr Career | specialty frontend/fullstack + remote + title; страницы до конца выдачи |
 | hh.ru | text + `professional_role=96` + remote + title; страницы до конца (лимит HH API ~2000); при 403 — RSS |
 | getmatch | `/api/offers` (js_frontend / fullstack + remote) + title; страницы до конца |
-| Зарплата.ру | `/shards/vacancy/search` (remote + role 96 + title) до конца; при сбое — RSS; `applied` зеркалится с hh |
+| Зарплата.ру | `/shards/vacancy/search` (remote + role 96 + title) до конца; при сбое — RSS; результат проверки отклика зеркалится с hh |
 
 ## Lint / format
 
@@ -73,7 +73,7 @@ npm run dev
 ```bash
 npm run format          # prettier write (backend + frontend)
 npm run lint            # проверка без правок
-npm run lint:fix       # eslint/oxlint --fix
+npm run lint:fix       # eslint --fix
 ```
 
 Перед коммитом husky прогоняет lint-staged по staged-файлам в `backend/` и `frontend/`.

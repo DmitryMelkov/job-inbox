@@ -1,8 +1,8 @@
 {
-  "queries": ["frontend", "fullstack", "react"],
+  "queries": ["frontend", "fullstack", "react", "angular", "vue"],
   "autoScanEnabled": true,
   "intervalMinutes": 10,
   "unreadNewCount": 0,
-  "lastScanAt": "2026-11-27T04:46:38.848Z",
+  "lastScanAt": "2026-12-08T06:41:39.384Z",
   "lastAdded": 0
 }

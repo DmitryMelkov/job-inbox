@@ -12,14 +12,13 @@ import { getJob, isScanBusy, startApplicationsJob, startScanJob } from './jobs.j
 import { listLastDropped } from './lastDropped.js';
 import { defaultQueries } from './scan.js';
 import { ackUnread, patchSettings, readSettings, type AppSettings } from './settings.js';
-import { APPLICATION_SOURCES, isApplicationSource, type VacancyStatus } from './types.js';
+import { APPLICATION_SOURCES, isApplicationSource, isVacancyStatus } from './types.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(__dirname, '../.env') });
 
 const PORT = Number(process.env.PORT || 3001);
 const CORS_ORIGIN = process.env.CORS_ORIGIN || 'http://localhost:5173';
-const STATUSES: VacancyStatus[] = ['new', 'applied', 'hidden'];
 
 let loginBusy = false;
 
@@ -72,7 +71,7 @@ app.get('/api/vacancies/dropped', (req, res) => {
 app.patch('/api/vacancies/:id', async (req, res) => {
   const id = Number(req.params.id);
   const body = asBody(req.body);
-  const status = body.status as VacancyStatus | undefined;
+  const status = body.status;
   const opened = body.opened as boolean | undefined;
   const hasStatus = status !== undefined;
   const hasOpened = typeof opened === 'boolean';
@@ -86,14 +85,14 @@ app.patch('/api/vacancies/:id', async (req, res) => {
     res.status(400).json({ error: 'Нужен status и/или opened' });
     return;
   }
-  if (hasStatus && (status === undefined || !STATUSES.includes(status))) {
+  if (hasStatus && !isVacancyStatus(status)) {
     res.status(400).json({ error: 'Некорректный status' });
     return;
   }
 
   try {
     const row = await updateVacancy(id, {
-      ...(hasStatus && status ? { status } : {}),
+      ...(isVacancyStatus(status) ? { status } : {}),
       ...(hasOpened ? { opened } : {}),
     });
     if (!row) {

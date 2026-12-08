@@ -16,8 +16,14 @@ export function hhFamilyTwin(source: VacancySource): 'hh' | 'zarplata' | null {
   return null;
 }
 
-/** new — со скана; applied — после проверки откликов; hidden — вручную убрана */
-export type VacancyStatus = 'new' | 'applied' | 'hidden';
+export const ACTIVE_VACANCY_STATUSES = ['new', 'applied'] as const;
+export const INACTIVE_VACANCY_STATUSES = ['hidden', 'rejected', 'archived'] as const;
+export const VACANCY_STATUSES = [...ACTIVE_VACANCY_STATUSES, ...INACTIVE_VACANCY_STATUSES] as const;
+export type VacancyStatus = (typeof VACANCY_STATUSES)[number];
+
+export function isVacancyStatus(value: unknown): value is VacancyStatus {
+  return VACANCY_STATUSES.some((status) => status === value);
+}
 
 export interface NormalizedVacancy {
   source: VacancySource;

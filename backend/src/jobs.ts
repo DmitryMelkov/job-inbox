@@ -145,9 +145,9 @@ export function startApplicationsJob(options: CheckApplicationsOptions = {}): Jo
       job.result = result;
       job.phase = 'done';
       job.progress = {
-        current: result.checked + result.skipped,
-        total: Math.max(job.progress.total, result.checked + result.skipped),
-        message: `Готово: проверено ${result.checked}, откликов ${result.applied}`,
+        current: job.progress.total,
+        total: job.progress.total,
+        message: `Готово: проверено ${result.checked}, откликов ${result.applied}, отказов ${result.rejected}, в архиве ${result.archived}`,
       };
       touch(job);
     } catch (err) {

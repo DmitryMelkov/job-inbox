@@ -1,6 +1,6 @@
 import { checkVacancyApplied } from './browser/checkApplied.js';
 import { hasSession, openPersistentContext, randomDelay, sleep } from './browser/session.js';
-import { listVacancies, updateVacancyWithHhFamilyMirror } from './db.js';
+import { listVacancies, saveApplicationStatus } from './db.js';
 import { isApplicationSource, type ApplicationSource, type VacancyRow } from './types.js';
 
 export interface CheckApplicationsOptions {
@@ -12,11 +12,22 @@ export interface CheckApplicationsOptions {
 export interface CheckApplicationsResult {
   checked: number;
   applied: number;
+  rejected: number;
+  archived: number;
   skipped: number;
   errors: string[];
 }
 
 let busy = false;
+// Rotate batches while the API is running so the limit cannot stall the check.
+const lastBatch = new Map<number, number>();
+let batchNumber = 0;
+
+/** Сначала new (поймать свежие отклики), потом applied (отказы/архив). */
+function checkPriority(vacancy: VacancyRow): number {
+  if (vacancy.status === 'new') return vacancy.opened ? 0 : 1;
+  return 2;
+}
 
 export function isApplicationsBusy(): boolean {
   return busy;
@@ -32,22 +43,34 @@ export async function checkApplications(
   busy = true;
   const limit = Math.min(Math.max(options.limit ?? 30, 1), 50);
   const errors: string[] = [];
-  let checked = 0;
-  let applied = 0;
-  let skipped = 0;
+  const summary: CheckApplicationsResult = {
+    checked: 0,
+    applied: 0,
+    rejected: 0,
+    archived: 0,
+    skipped: 0,
+    errors,
+  };
 
   try {
     const all = (await listVacancies({ source: options.source })).filter(
       (v): v is VacancyRow & { source: ApplicationSource } => isApplicationSource(v.source),
     );
-    const candidates = [
-      ...all.filter((v) => v.status !== 'applied'),
-      ...all.filter((v) => v.status === 'applied'),
-    ].slice(0, limit);
+    const candidates = all
+      .sort(
+        (a, b) =>
+          (lastBatch.get(a.id) ?? 0) - (lastBatch.get(b.id) ?? 0) ||
+          checkPriority(a) - checkPriority(b),
+      )
+      .slice(0, limit);
 
     if (candidates.length === 0) {
-      return { checked: 0, applied: 0, skipped: 0, errors: ['Нет вакансий для проверки'] };
+      errors.push('Нет вакансий для проверки');
+      return summary;
     }
+
+    batchNumber += 1;
+    for (const row of candidates) lastBatch.set(row.id, batchNumber);
 
     const total = candidates.length;
     options.onProgress?.(0, total, 'Подготовка…');
@@ -64,7 +87,7 @@ export async function checkApplications(
     for (const [source, rows] of bySource) {
       if (!hasSession(source)) {
         errors.push(`${source}: нет сохранённой сессии — сначала «Войти»`);
-        skipped += rows.length;
+        summary.skipped += rows.length;
         done += rows.length;
         options.onProgress?.(done, total, `${source}: нет сессии`);
         continue;
@@ -76,7 +99,7 @@ export async function checkApplications(
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         errors.push(`${source}: не удалось открыть браузер (${message})`);
-        skipped += rows.length;
+        summary.skipped += rows.length;
         done += rows.length;
         options.onProgress?.(done, total, `${source}: ошибка браузера`);
         continue;
@@ -89,20 +112,19 @@ export async function checkApplications(
           options.onProgress?.(done, total, `${source}: ${row.title.slice(0, 48)}…`);
           try {
             const result = await checkVacancyApplied(source, page, row.url);
-            checked += 1;
-            if (result === 'applied') {
-              await updateVacancyWithHhFamilyMirror(row.id, { status: 'applied', opened: true });
-              applied += 1;
-            } else if (result === 'not_applied') {
-              if (row.status === 'applied') {
-                await updateVacancyWithHhFamilyMirror(row.id, { status: 'new', opened: true });
-              }
-              skipped += 1;
+            summary.checked += 1;
+            if (result === 'applied' || result === 'rejected' || result === 'archived') {
+              const saved = await saveApplicationStatus(row, result);
+              if (saved) summary[result] += 1;
+              else summary.skipped += 1;
             } else {
-              skipped += 1;
+              if (result === 'not_applied' && row.status === 'applied') {
+                await saveApplicationStatus(row, 'new');
+              }
+              summary.skipped += 1;
             }
           } catch (err) {
-            skipped += 1;
+            summary.skipped += 1;
             const message = err instanceof Error ? err.message : String(err);
             errors.push(`${source} #${row.id}: ${message}`);
           }
@@ -115,7 +137,7 @@ export async function checkApplications(
       }
     }
 
-    return { checked, applied, skipped, errors };
+    return summary;
   } finally {
     busy = false;
   }
